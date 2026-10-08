@@ -333,7 +333,8 @@ services:
 
   minio:
     container_name: milvus-minio
-    image: minio/minio:RELEASE.2024-11-07T00-52-20Z
+    # Use the MinIO image distributed by upstream Milvus; minio/minio is unavailable.
+    image: milvusdb/minio:RELEASE.2024-12-18T13-15-44Z
     environment:
       MINIO_ACCESS_KEY: minioadmin
       MINIO_SECRET_KEY: minioadmin

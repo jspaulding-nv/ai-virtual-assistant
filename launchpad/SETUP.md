@@ -94,6 +94,22 @@ docker compose --env-file .env.launchpad \
   --profile local-nim down --remove-orphans
 ```
 
+### MinIO Image Pull Fails
+
+If setup stops with `pull access denied for minio/minio`, the old Docker Hub image is unavailable. The other images marked `Interrupted` were cancelled when that pull failed; those messages do not establish separate image failures.
+
+The Compose configuration uses `milvusdb/minio:RELEASE.2024-12-18T13-15-44Z`, matching [upstream Milvus](https://github.com/milvus-io/milvus/blob/master/deployments/docker/standalone/docker-compose.yml). Refresh the repository to get this fix. If you need to recover an older checkout immediately, replace its old image reference:
+
+```bash
+cd ~/ai-virtual-assistant
+sed -i 's|minio/minio:RELEASE.2024-11-07T00-52-20Z|milvusdb/minio:RELEASE.2024-12-18T13-15-44Z|' \
+  deploy/compose/docker-compose.yaml
+docker pull milvusdb/minio:RELEASE.2024-12-18T13-15-44Z
+bash launchpad/prepare-launchpad-instance.sh --warm --stop-after-warm --skip-kernel
+```
+
+Enter the temporary lab key at the script's hidden prompt. Setup will retry the image pulls and warm-up. The MinIO ports, credentials, data directory, and curl health check stay the same. This image changes the pinned MinIO release from November to December 2024; validate existing data before using it outside a fresh lab deployment.
+
 ## 3. Copy The LaunchPad Notebook
 
 Copy the LaunchPad deployment notebook next to the ingestion notebook so participants can move from one notebook to the next in the same folder:

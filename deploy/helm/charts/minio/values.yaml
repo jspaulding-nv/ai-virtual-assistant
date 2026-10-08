@@ -32,8 +32,8 @@ applicationSpecs:
         - name: MINIO_SECRET_KEY
           value: minioadmin
         image:
-          repository: minio/minio
-          tag: RELEASE.2024-11-07T00-52-20Z
+          repository: milvusdb/minio
+          tag: RELEASE.2024-12-18T13-15-44Z
         livenessProbe:
           exec:
             command:
