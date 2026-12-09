@@ -84,7 +84,7 @@ Run `bash launchpad/prepare-launchpad-instance.sh --help` for all options, inclu
 
 The helper verifies that the pulled `agent-chain-server` image contains the LaunchPad product-guide routing fix. If it reports a stale agent image, rebuild and push the GHCR app images from the current source or update `GHCR_TAG` to a freshly published tag before preparing participant instances.
 
-If a later notebook run fails with a host-port bind error, a previous stack is still running or partially running. Stop it before rerunning the notebook:
+If a notebook run fails with a host-port bind error, stop the partial lab stack:
 
 ```bash
 docker compose --env-file .env.launchpad \
@@ -93,6 +93,8 @@ docker compose --env-file .env.launchpad \
   -f launchpad/docker-compose.launchpad.yaml \
   --profile local-nim down --remove-orphans
 ```
+
+Check who owns the reported port before retrying. For example, run `sudo ss -ltnp 'sport = :18086'` for the unstructured retriever. LaunchPad metrics ingress can listen on the VM's private IP on port `18086`. The lab publishes the retriever on `127.0.0.1:18086` so both services can coexist. Leave metrics ingress running.
 
 ### MinIO Image Pull Fails
 
