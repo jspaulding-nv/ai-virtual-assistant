@@ -9,7 +9,10 @@ log() {
   printf '[%s] %s\n' "$(date -Is)" "$*"
 }
 
+trap 'status=$?; log "Startup failed at line ${LINENO} (exit ${status}). Full log: ${LOG_FILE}"; exit "${status}"' ERR
+
 export PATH="${PATH}:${HOME}/.local/bin"
+LAB_VENV_DIR="${LAB_VENV_DIR:-${HOME}/.venvs/aiva-launchable}"
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="${REPO_DIR:-}"
@@ -159,18 +162,30 @@ resolve_repo_dir() {
 }
 
 ensure_python_tools() {
-  log "Installing Jupyter and notebook helper packages."
+  log "Preparing isolated Jupyter environment: ${LAB_VENV_DIR}"
 
   if ! command -v python3 >/dev/null 2>&1; then
-    apt_install python3 python3-pip
+    apt_install python3 python3-venv || return 1
   fi
 
-  if ! python3 -m pip --version >/dev/null 2>&1; then
-    apt_install python3-pip
+  if [[ ! -x "${LAB_VENV_DIR}/bin/python" ]]; then
+    if ! python3 -m venv "${LAB_VENV_DIR}"; then
+      log "Installing Ubuntu venv support."
+      apt_install python3-venv || return 1
+      python3 -m venv "${LAB_VENV_DIR}" || return 1
+    fi
   fi
 
-  python3 -m pip install --user --upgrade pip jupyter jupyterlab openai pandas psycopg2-binary \
-    || python3 -m pip install --user --break-system-packages --upgrade pip jupyter jupyterlab openai pandas psycopg2-binary
+  log "Updating pip inside the lab environment."
+  "${LAB_VENV_DIR}/bin/python" -m pip install --disable-pip-version-check --progress-bar off --upgrade pip || return 1
+  log "Installing JupyterLab and notebook helpers inside the lab environment."
+  "${LAB_VENV_DIR}/bin/python" -m pip install --disable-pip-version-check --progress-bar off \
+    'jupyterlab>=4,<5' 'ipykernel>=6,<7' 'openai>=1,<3' 'pandas>=2,<3' 'psycopg2-binary>=2.9,<3' || return 1
+  export PATH="${LAB_VENV_DIR}/bin:${PATH}"
+  "${LAB_VENV_DIR}/bin/python" -m ipykernel install --prefix "${LAB_VENV_DIR}" \
+    --name python3 --display-name 'Python 3 (AI Virtual Assistant)' || return 1
+  "${LAB_VENV_DIR}/bin/jupyter" lab --version || return 1
+  log "Jupyter environment ready."
 }
 
 stop_influxdb_if_present() {
@@ -236,7 +251,7 @@ configure_jupyter_workspace() {
 }
 JSON
 
-  if jupyter lab workspaces import "${workspace_file}" >/dev/null 2>&1; then
+  if "${LAB_VENV_DIR}/bin/jupyter" lab workspaces import "${workspace_file}" >/dev/null 2>&1; then
     log "Configured JupyterLab default workspace to open ${notebook_path}."
   else
     log "Could not import the JupyterLab default workspace; continuing with URL defaults."
@@ -279,7 +294,7 @@ start_jupyter() {
   fi
 
   log "Starting Jupyter Lab on port 8889."
-  nohup jupyter lab \
+  nohup "${LAB_VENV_DIR}/bin/jupyter" lab \
     --no-browser \
     --allow-root \
     --ip=0.0.0.0 \

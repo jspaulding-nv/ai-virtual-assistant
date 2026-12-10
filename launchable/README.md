@@ -171,6 +171,18 @@ python3 launchable/check_endpoints.py --env-file .env.launchable
 
 HTTP 401/403 indicates a key or access issue, 404 can indicate a retired endpoint, and 429 indicates rate limits or quota. Network failures and server errors can be temporary. Correct the settings in the notebook environment and rerun the environment-file cell before retrying deployment. Do not paste `.env.launchable` or rendered Compose output into support requests; they contain your API key.
 
+### Startup Fails While Installing Python Packages
+
+The bootstrap installs JupyterLab and notebook helpers into `~/.venvs/aiva-launchable`, isolated from Ubuntu's preinstalled Python packages. It updates pip separately and registers the notebook kernel with that environment. It does not install the full Jupyter metapackage or upgrade the VM's user/system Python packages.
+
+If Brev's log view ends at `Installing collected packages`, that line alone does not identify the failure. Read the full startup log from the VM terminal:
+
+```bash
+tail -n 50 ~/launchable-startup.log
+```
+
+The script logs the failing line and exit status for unhandled command failures. Jupyter's separate runtime log is `~/jupyterlab.log`.
+
 ### Do Not Use The Local NIM Profile
 
 This lab path uses NVIDIA-hosted NIMs and public GHCR images. Do not start Compose with `--profile local-nim`; that profile is for self-hosted NIMs and requires GPUs.
