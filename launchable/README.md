@@ -18,7 +18,9 @@ The lab remains CPU-only. Inference runs on NVIDIA-hosted GPUs using these repla
 
 The previous Nemotron 3 Nano and Llama Nemotron Embed/Rerank v2 endpoints are deprecated. The notebook and startup script explicitly select the replacements and run inference checks before pulling images. The checks use your API key and consume a small amount of inference quota.
 
-The prebuilt app images pin `langchain-nvidia-ai-endpoints==0.3.18`. That client does not know the new reranker's endpoint and otherwise sends requests to `/v1/ranking`, which returns 404. The Launchable Compose override mounts `launchable/compat/sitecustomize.py` read-only into the unstructured retriever. It uses the client's public `register_model` API to select the documented reranking endpoint; no image rebuild is needed.
+The prebuilt app images pin `langchain-nvidia-ai-endpoints==0.3.18`. That client does not know the new reranker's endpoint and otherwise sends requests to `/v1/ranking`, which returns 404. The Launchable Compose override mounts `launchable/compat/sitecustomize.py` read-only into the model-consuming services. It uses the client's public `register_model` API to select the documented reranking endpoint and register Lightning's tool support; no image rebuild is needed.
+
+The compatibility module also defaults Lightning requests to `enable_thinking=false` so the lab's short generation budget is spent on visible answers. This uses the pinned client's payload method because that version has no constructor option for default chat-template parameters. Other models and explicit caller choices are preserved. The override mounts the updated agent response handler and helper into the prebuilt agent image to recover completed answers when token-stream events contain no text. The preflight tests visible answer generation as well as tool calling.
 
 Use a fresh lab VM when migrating from the previous embedding model, then run ingestion again. Existing Milvus collections contain incompatible vectors. Even models with equal vector dimensions require re-ingestion when the embedding model changes.
 
@@ -195,6 +197,25 @@ For Jupyter service diagnostics:
 sudo systemctl status aiva-jupyter.service --no-pager
 tail -n 80 ~/jupyterlab.log
 ```
+
+### The Chat Answer Is Blank
+
+Use the Launchable Compose override when recreating services. It applies the Lightning generation settings and the agent response handler that recovers completed answers if no visible tokens were streamed. If the model produces no visible answer at all, the agent now logs the completion reason and returns a fallback rather than silently saving an empty answer. Reasoning text is never used as the public answer.
+
+After pulling updated repository files on an existing lab VM, recreate the affected services without rebuilding images or removing stored data:
+
+```bash
+cd ~/ai-virtual-assistant
+git pull --ff-only origin nemotron3-milvus-cpu
+docker compose --env-file .env.launchable \
+  -f deploy/compose/docker-compose.yaml \
+  -f deploy/compose/docker-compose.launchable.yaml \
+  -f deploy/compose/docker-compose.ghcr.yaml \
+  up -d --no-deps --no-build --force-recreate \
+  agent-chain-server unstructured-retriever structured-retriever analytics-server
+```
+
+Start a fresh UI session after the services are ready. If the problem persists, collect `docker logs --since 5m agent-chain-server`; answer completions log `finish_reason` and `visible_chars` without logging private reasoning.
 
 ### Do Not Use The Local NIM Profile
 

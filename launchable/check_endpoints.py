@@ -54,6 +54,10 @@ def check_endpoints(settings):
             raise RuntimeError(f"{name} must be empty for this hosted-NIM lab.")
 
     llm = settings["APP_LLM_MODELNAME"]
+    generation_options = (
+        {"chat_template_kwargs": {"enable_thinking": False}}
+        if llm == "nvidia/nemotron-3.5-lightning-30b-a3b" else {}
+    )
     embedding = settings["APP_EMBEDDINGS_MODELNAME"]
     dimensions = int(settings["APP_EMBEDDINGS_DIMENSIONS"])
     if dimensions <= 0:
@@ -74,10 +78,21 @@ def check_endpoints(settings):
         "tools": [tool],
         "tool_choice": {"type": "function", "function": {"name": "lab_ready"}},
         "max_tokens": 1024,
+        **generation_options,
     }, key)
     calls = result["choices"][0]["message"].get("tool_calls", [])
     if not any(call.get("function", {}).get("name") == "lab_ready" for call in calls):
         raise RuntimeError("Generation endpoint did not return the required tool call.")
+
+    print("Checking visible answer generation.", flush=True)
+    result = post("https://integrate.api.nvidia.com/v1/chat/completions", {
+        "model": llm,
+        "messages": [{"role": "user", "content": "Reply with exactly: Lab ready."}],
+        "max_tokens": 1024,
+        **generation_options,
+    }, key)
+    if not (result["choices"][0]["message"].get("content") or "").strip():
+        raise RuntimeError("Generation endpoint returned no visible answer text.")
 
     for input_type in ("query", "passage"):
         print(f"Checking {input_type} embeddings: {embedding}", flush=True)

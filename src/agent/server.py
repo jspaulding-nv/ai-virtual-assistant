@@ -37,6 +37,7 @@ from pydantic import BaseModel, Field, validator, constr
 from src.agent.cache.session_manager import SessionManager
 from src.agent.datastore.datastore import Datastore
 from src.agent.utils import remove_state_from_checkpointer
+from src.agent.response_utils import completed_answer
 
 from langgraph.errors import GraphRecursionError
 from langchain_core.messages import ToolMessage
@@ -429,9 +430,14 @@ async def generate_answer(request: Request,
                     async for event in app.agent.graph.astream_events(input_for_graph, version="v2", config=config, debug=debug_langgraph):
                         kind = event["event"]
                         tags = event.get("tags", [])
-                        if kind == "on_chain_end" and event['data'].get('output', "") == '__end__':
-                            end_msgs = event['data']['input']['messages']
-                            last_content = end_msgs[-1].content
+                        answer = completed_answer(event)
+                        if answer:
+                            last_content = answer
+                        if kind == "on_chat_model_end" and "should_stream" in tags:
+                            output = event.get("data", {}).get("output")
+                            metadata = getattr(output, "response_metadata", {})
+                            logger.info("Answer model completed: finish_reason=%s visible_chars=%s",
+                                        metadata.get("finish_reason"), len(answer))
                         if kind == "on_chat_model_stream" and "should_stream" in tags:
                             content = event["data"]["chunk"].content
                             resp_str += content
@@ -456,7 +462,7 @@ async def generate_answer(request: Request,
 
                     # If resp_str is empty after the loop, use the last AI message content
                     # If there is no Streaming response
-                    if not resp_str and last_content:
+                    if not resp_str.strip() and last_content:
                         chain_response = ChainResponse()
                         response_choice = ChainResponseChoices(
                             index=0,
@@ -489,6 +495,8 @@ async def generate_answer(request: Request,
                         chain_response.choices.append(response_choice)
                         logger.debug(response_choice)
                         yield "data: " + str(chain_response.json()) + "\n\n"
+                    elif not resp_str.strip() and not last_content:
+                        raise RuntimeError("The answer model completed without visible answer text. Check finish_reason and generation settings.")
                     # Check for the interrupt
                 except asyncio.TimeoutError as te:
                     logger.info("This issue may occur if the LLM takes longer to respond. The timeout duration can be configured using the environment variable GRAPH_TIMEOUT_IN_SEC.")

@@ -1,5 +1,25 @@
 # Compatibility for the pinned client in the public GHCR lab images.
 services:
+  agent-chain-server:
+    environment:
+      PYTHONPATH: /opt/launchable-compat:/opt
+    volumes:
+      - ../../launchable/compat:/opt/launchable-compat:ro
+      - ../../src/agent/server.py:/opt/src/agent/server.py:ro
+      - ../../src/agent/response_utils.py:/opt/src/agent/response_utils.py:ro
+
+  analytics-server:
+    environment:
+      PYTHONPATH: /opt/launchable-compat:/opt
+    volumes:
+      - ../../launchable/compat:/opt/launchable-compat:ro
+
+  structured-retriever:
+    environment:
+      PYTHONPATH: /opt/launchable-compat:/opt
+    volumes:
+      - ../../launchable/compat:/opt/launchable-compat:ro
+
   unstructured-retriever:
     environment:
       PYTHONPATH: /opt/launchable-compat:/opt
