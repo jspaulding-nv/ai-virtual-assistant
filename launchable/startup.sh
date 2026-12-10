@@ -371,7 +371,10 @@ prepare_launchable_env() {
   {
     printf 'NVIDIA_API_KEY=%s\n' "${nvidia_key}"
     printf 'NGC_API_KEY=%s\n' "${ngc_key}"
-    printf 'APP_LLM_MODELNAME=nvidia/nemotron-3-nano-30b-a3b\n'
+    printf 'APP_LLM_MODELNAME=%s\n' "${APP_LLM_MODELNAME:-nvidia/nemotron-3.5-lightning-30b-a3b}"
+    printf 'APP_EMBEDDINGS_MODELNAME=%s\n' "${APP_EMBEDDINGS_MODELNAME:-nvidia/nemotron-3.5-embed-1b}"
+    printf 'APP_EMBEDDINGS_DIMENSIONS=%s\n' "${APP_EMBEDDINGS_DIMENSIONS:-2048}"
+    printf 'APP_RANKING_MODELNAME=%s\n' "${APP_RANKING_MODELNAME-nvidia/nemotron-3.5-rerank-1b}"
     printf 'APP_VECTORSTORE_INDEXTYPE=IVF_FLAT\n'
     if [[ "${USE_GHCR_IMAGES:-0}" == "1" ]]; then
       printf 'GHCR_OWNER=%s\n' "${GHCR_OWNER:-jspaulding-nv}"
@@ -389,8 +392,14 @@ start_compose_stack() {
     return 1
   fi
 
+  if ! python3 "${REPO_DIR}/launchable/check_endpoints.py" --env-file "${REPO_DIR}/.env.launchable"; then
+    log "Hosted inference preflight failed. Update the model settings or API key before starting Compose."
+    return 1
+  fi
+
   local compose_files=(
     -f "${REPO_DIR}/deploy/compose/docker-compose.yaml"
+    -f "${REPO_DIR}/deploy/compose/docker-compose.launchable.yaml"
   )
   local compose_up_args=(
     up -d --build

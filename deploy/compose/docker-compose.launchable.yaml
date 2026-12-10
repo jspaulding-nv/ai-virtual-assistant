@@ -1,0 +1,7 @@
+# Compatibility for the pinned client in the public GHCR lab images.
+services:
+  unstructured-retriever:
+    environment:
+      PYTHONPATH: /opt/launchable-compat:/opt
+    volumes:
+      - ../../launchable/compat:/opt/launchable-compat:ro
