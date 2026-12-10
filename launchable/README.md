@@ -183,6 +183,19 @@ tail -n 50 ~/launchable-startup.log
 
 The script logs the failing line and exit status for unhandled command failures. Jupyter's separate runtime log is `~/jupyterlab.log`.
 
+### Brev Shows A Red Script Badge
+
+The bootstrap starts Jupyter as the `aiva-jupyter.service` systemd service on the Ubuntu VM, waits for an HTTP 200 from port `8889`, and closes its logging process before exiting. A missing NVIDIA API key is an expected notebook step and exits successfully. Repository, Jupyter, and app startup errors still produce a failing exit status.
+
+The final startup log line records `Launchable startup exit status: 0` on success. If Brev still marks a fresh deployment as failed with this line present, inspect the configured Brev startup command and its runner logs; this line records the repository script's status, not the surrounding Brev job's status. A previous instance's failed badge may remain after a manual recovery.
+
+For Jupyter service diagnostics:
+
+```bash
+sudo systemctl status aiva-jupyter.service --no-pager
+tail -n 80 ~/jupyterlab.log
+```
+
 ### Do Not Use The Local NIM Profile
 
 This lab path uses NVIDIA-hosted NIMs and public GHCR images. Do not start Compose with `--profile local-nim`; that profile is for self-hosted NIMs and requires GPUs.

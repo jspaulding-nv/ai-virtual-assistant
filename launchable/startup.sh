@@ -3,7 +3,20 @@ set -Eeuo pipefail
 
 LOG_FILE="${LOG_FILE:-${HOME}/launchable-startup.log}"
 mkdir -p "$(dirname "${LOG_FILE}")"
+# Keep the launcher streams available so the logger can be closed and reaped.
+exec 3>&1 4>&2
 exec > >(tee -a "${LOG_FILE}") 2>&1
+LOG_TEE_PID=$!
+
+finish_startup() {
+  local status=$?
+  trap - EXIT
+  printf 'Launchable startup exit status: %s\n' "${status}"
+  exec 1>&3 2>&4 3>&- 4>&-
+  wait "${LOG_TEE_PID}" || true
+  exit "${status}"
+}
+trap finish_startup EXIT
 
 log() {
   printf '[%s] %s\n' "$(date -Is)" "$*"
@@ -293,18 +306,79 @@ start_jupyter() {
     sleep 2
   fi
 
-  log "Starting Jupyter Lab on port 8889."
-  nohup "${LAB_VENV_DIR}/bin/jupyter" lab \
-    --no-browser \
-    --allow-root \
-    --ip=0.0.0.0 \
-    --port=8889 \
-    --ServerApp.root_dir="${notebook_root}" \
-    --ServerApp.default_url="${default_url}" \
-    --LabApp.default_url="${default_url}" \
-    --ServerApp.token='' \
-    --ServerApp.password='' \
-    > "${HOME}/jupyterlab.log" 2>&1 &
+  local jupyter_args=(
+    "${LAB_VENV_DIR}/bin/jupyter" lab
+    --no-browser --allow-root --ip=0.0.0.0 --port=8889
+    --ServerApp.port_retries=0
+    "--ServerApp.root_dir=${notebook_root}"
+    "--ServerApp.default_url=${default_url}"
+    "--LabApp.default_url=${default_url}"
+    --ServerApp.token= --ServerApp.password=
+  )
+
+  log "Starting Jupyter Lab service on port 8889."
+  if [[ -d /run/systemd/system ]]; then
+    start_jupyter_service "${notebook_root}" "${default_url}"
+  else
+    # A separate session and closed stdin/logging descriptors prevent the
+    # notebook server from keeping a remote startup runner attached.
+    setsid -f "${jupyter_args[@]}" \
+      </dev/null > "${HOME}/jupyterlab.log" 2>&1 3>&- 4>&-
+  fi
+
+  if ! wait_for_jupyter; then
+    log "Jupyter did not become healthy. Check ${HOME}/jupyterlab.log."
+    return 1
+  fi
+  if [[ -d /run/systemd/system ]]; then
+    sudo systemctl is-active --quiet aiva-jupyter.service
+  fi
+  log "Jupyter is healthy on port 8889."
+}
+
+start_jupyter_service() {
+  local notebook_root="$1"
+  local default_url="$2"
+    sudo tee /etc/systemd/system/aiva-jupyter.service >/dev/null <<UNIT
+[Unit]
+Description=AI Virtual Assistant lab Jupyter
+After=network.target
+
+[Service]
+Type=simple
+User=$(id -un)
+WorkingDirectory=${notebook_root}
+Environment="HOME=${HOME}"
+Environment="PATH=${LAB_VENV_DIR}/bin:/usr/local/bin:/usr/bin:/bin"
+ExecStart="${LAB_VENV_DIR}/bin/jupyter" lab --no-browser --allow-root --ip=0.0.0.0 --port=8889 --ServerApp.port_retries=0 "--ServerApp.root_dir=${notebook_root}" "--ServerApp.default_url=${default_url}" "--LabApp.default_url=${default_url}" --ServerApp.token= --ServerApp.password=
+StandardOutput=append:${HOME}/jupyterlab.log
+StandardError=append:${HOME}/jupyterlab.log
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+    sudo systemctl daemon-reload
+    sudo systemctl enable aiva-jupyter.service
+    sudo systemctl restart aiva-jupyter.service
+}
+
+wait_for_jupyter() {
+  "${LAB_VENV_DIR}/bin/python" - <<'PY'
+import time
+from urllib.error import URLError
+from urllib.request import urlopen
+
+deadline = time.monotonic() + 90
+while time.monotonic() < deadline:
+    try:
+        with urlopen("http://127.0.0.1:8889/api/status", timeout=2) as response:
+            if response.status == 200:
+                raise SystemExit(0)
+    except (URLError, TimeoutError, OSError):
+        pass
+    time.sleep(1)
+raise SystemExit(1)
+PY
 }
 
 ensure_docker() {
@@ -377,9 +451,9 @@ prepare_launchable_env() {
   fi
 
   if [[ -z "${nvidia_key}" ]]; then
-    log "NVIDIA_API_KEY is not set. Jupyter is running, but Docker Compose startup was skipped."
+    log "Lab setup is ready. NVIDIA_API_KEY will be entered in the notebook; app startup is deferred."
     log "Open ai_virtual_assistant_notebook.ipynb in Jupyter, enter NVIDIA_API_KEY, and the notebook will pull public GHCR images and start Compose."
-    return 1
+    return 2
   fi
 
   umask 077
@@ -396,16 +470,14 @@ prepare_launchable_env() {
       printf 'GHCR_IMAGE_PREFIX=%s\n' "${GHCR_IMAGE_PREFIX:-aiva-customer-service}"
       printf 'GHCR_TAG=%s\n' "${GHCR_TAG:-nemotron3-milvus-cpu}"
     fi
-  } > "${REPO_DIR}/.env.launchable"
+  } > "${REPO_DIR}/.env.launchable" || return 1
 
   export NVIDIA_API_KEY="${nvidia_key}"
   export NGC_API_KEY="${ngc_key}"
 }
 
 start_compose_stack() {
-  if ! prepare_launchable_env; then
-    return 1
-  fi
+  prepare_launchable_env || return $?
 
   if ! python3 "${REPO_DIR}/launchable/check_endpoints.py" --env-file "${REPO_DIR}/.env.launchable"; then
     log "Hosted inference preflight failed. Update the model settings or API key before starting Compose."
@@ -472,15 +544,22 @@ main() {
     ensure_python_tools
     start_jupyter
     log "Startup incomplete. Once the repo is available, rerun: REPO_DIR=/path/to/ai-virtual-assistant ${SCRIPT_DIR}/startup.sh"
-    return 0
+    return 1
   fi
   ensure_python_tools
   start_jupyter
   ensure_docker
-  if ! start_compose_stack; then
-    log "The Docker Compose stack is not running yet. Jupyter remains available for manual setup."
+  if start_compose_stack; then
+    log "App services started."
+  else
+    local app_status=$?
+    if [[ "${app_status}" -ne 2 ]]; then
+      log "App startup failed. Jupyter remains available for troubleshooting."
+      return 1
+    fi
   fi
   log "Startup complete. Jupyter: port 8889. UI: port 3001 when Docker Compose services are healthy."
+  return 0
 }
 
 main "$@"
